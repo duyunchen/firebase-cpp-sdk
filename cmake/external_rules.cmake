@@ -26,7 +26,8 @@ function(download_external_sources)
     set(ENV_COMMAND "")
   else()
     set(firebase_command_line_path "$ENV{PATH}")
-    set(ENV_COMMAND env -i PATH=${firebase_command_line_path})
+    set(firebase_command_line_home "$ENV{HOME}")
+    set(ENV_COMMAND env -i PATH=${firebase_command_line_path} HOME=${firebase_command_line_home})
   endif()
 
   if(IOS)
@@ -91,6 +92,7 @@ function(download_external_sources)
       -DFIREBASE_CPP_BUILD_TESTS=${FIREBASE_CPP_BUILD_TESTS}
       -DFIREBASE_CPP_BUILD_STUB_TESTS=${FIREBASE_CPP_BUILD_STUB_TESTS}
       -DFIRESTORE_DEP_SOURCE=${FIRESTORE_DEP_SOURCE}
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       ${PROJECT_SOURCE_DIR}/cmake/external
     OUTPUT_FILE ${PROJECT_BINARY_DIR}/external/output_cmake_config.txt
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/external
@@ -106,6 +108,36 @@ function(download_external_sources)
     OUTPUT_FILE ${PROJECT_BINARY_DIR}/external/output_cmake_build.txt
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}/external
   )
+
+  # Firestore superbuild (firebase-ios-sdk) sets CMP0058 OLD; CMake 4+ requires NEW.
+  set(FIRESTORE_SUPERBUILD_CMAKE "${PROJECT_BINARY_DIR}/external/src/firestore/CMakeLists.txt")
+  if(EXISTS "${FIRESTORE_SUPERBUILD_CMAKE}")
+    file(READ "${FIRESTORE_SUPERBUILD_CMAKE}" _vecpets_firestore_cmake)
+    string(REPLACE "cmake_policy(SET CMP0058 OLD)" "cmake_policy(SET CMP0058 NEW)"
+      _vecpets_firestore_cmake "${_vecpets_firestore_cmake}")
+    file(WRITE "${FIRESTORE_SUPERBUILD_CMAKE}" "${_vecpets_firestore_cmake}")
+  endif()
+
+  # Firestore nested external downloads (grpc, c-ares, …) need CMake 4 policy + macOS leveldb patch.
+  set(FIRESTORE_EXT_RULES "${PROJECT_BINARY_DIR}/external/src/firestore/cmake/external_rules.cmake")
+  if(EXISTS "${FIRESTORE_EXT_RULES}")
+    file(READ "${FIRESTORE_EXT_RULES}" _vecpets_fs_ext_rules)
+    if(NOT _vecpets_fs_ext_rules MATCHES "CMAKE_POLICY_VERSION_MINIMUM")
+      string(REPLACE
+        "-DCMAKE_INSTALL_PREFIX=${FIREBASE_INSTALL_DIR}"
+        "-DCMAKE_INSTALL_PREFIX=${FIREBASE_INSTALL_DIR}\n      -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+        _vecpets_fs_ext_rules "${_vecpets_fs_ext_rules}")
+      file(WRITE "${FIRESTORE_EXT_RULES}" "${_vecpets_fs_ext_rules}")
+    endif()
+  endif()
+  set(FIRESTORE_LEVELDB_CMAKE "${PROJECT_BINARY_DIR}/external/src/firestore/cmake/external/leveldb.cmake")
+  if(EXISTS "${FIRESTORE_LEVELDB_CMAKE}")
+    file(READ "${FIRESTORE_LEVELDB_CMAKE}" _vecpets_fs_leveldb_cmake)
+    if(_vecpets_fs_leveldb_cmake MATCHES "PATCH_COMMAND git apply")
+      file(READ "${CMAKE_CURRENT_LIST_DIR}/external/leveldb.cmake" _vecpets_leveldb_template)
+      file(WRITE "${FIRESTORE_LEVELDB_CMAKE}" "${_vecpets_leveldb_template}")
+    endif()
+  endif()
 
   # On desktop, make a few tweaks to the downloaded files.
   if(NOT ANDROID AND NOT IOS)
@@ -124,6 +156,14 @@ function(download_external_sources)
       if (NOT TMP_HEADER2_CONTENTS MATCHES "<stdlib.h>")
         file(APPEND ${PROJECT_BINARY_DIR}/external/src/boringssl/include/openssl/rand.h
         "\n#include <stdlib.h>\n")
+      endif()
+    endif()
+    # zlib zconf.h defines fdopen(); macOS stdio.h declares fdopen() — must undef before include.
+    set(ZLIB_ZCONF "${PROJECT_BINARY_DIR}/external/src/zlib/zconf.h")
+    if(EXISTS "${ZLIB_ZCONF}")
+      file(READ "${ZLIB_ZCONF}" _vecpets_zconf)
+      if(NOT _vecpets_zconf MATCHES "#ifdef fdopen")
+        file(APPEND "${ZLIB_ZCONF}" "\n#ifdef fdopen\n#undef fdopen\n#endif\n")
       endif()
     endif()
   endif()

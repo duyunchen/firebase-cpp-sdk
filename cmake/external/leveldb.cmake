@@ -18,8 +18,14 @@ if(TARGET leveldb)
   return()
 endif()
 
-set(patch_file 
+# Windows-only: UTF-16 paths for LevelDB on MSVC; breaks macOS/Linux apply.
+set(patch_file
   ${CMAKE_CURRENT_LIST_DIR}/../../scripts/git/patches/leveldb/0001-leveldb-1.23-windows-paths.patch)
+if(WIN32)
+  set(leveldb_patch_command git apply ${patch_file} && git gc --aggressive)
+else()
+  set(leveldb_patch_command "")
+endif()
 
 # This version must be kept in sync with the version in firestore.patch.txt.
 # If this version ever changes then make sure to update the version in
@@ -40,5 +46,5 @@ ExternalProject_Add(
   INSTALL_COMMAND   ""
   TEST_COMMAND      ""
   HTTP_HEADER "${EXTERNAL_PROJECT_HTTP_HEADER}"
-  PATCH_COMMAND git apply ${patch_file} && git gc --aggressive
+  PATCH_COMMAND ${leveldb_patch_command}
 )
